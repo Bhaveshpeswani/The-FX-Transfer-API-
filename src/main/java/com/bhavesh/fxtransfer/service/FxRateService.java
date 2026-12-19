@@ -32,7 +32,7 @@ public class FxRateService {
                             toCurrency.toUpperCase())
                     .retrieve()
                     .bodyToMono(Map.class)
-                    .block();
+                    .block(java.time.Duration.ofSeconds(5));
 
             if (response == null || !response.get("result").equals("success")) {
                 throw new IllegalArgumentException(

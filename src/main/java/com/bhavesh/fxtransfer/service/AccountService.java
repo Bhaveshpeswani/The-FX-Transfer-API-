@@ -18,11 +18,15 @@ public class AccountService {
     }
 
     public AccountResponse createAccount(AccountRequest request) {
-        if (request.getInitialBalance() < 0) {
+        if (request.getOwner() == null || request.getOwner().isBlank() || request.getCurrency() == null) {
+            throw new IllegalArgumentException("An owner and currency are required");
+        }
+        if (request.getInitialBalance() == null || !Double.isFinite(request.getInitialBalance())
+                || request.getInitialBalance() < 0) {
             throw new IllegalArgumentException("Initial balance cannot be negative");
         }
 
-        String currency = request.getCurrency().toUpperCase();
+        String currency = request.getCurrency().strip().toUpperCase(java.util.Locale.ROOT);
         if (!List.of("EUR", "USD", "GBP", "INR", "SEK", "NOK").contains(currency)) {
             throw new IllegalArgumentException("Unsupported currency: " + currency);
         }
@@ -51,7 +55,7 @@ public class AccountService {
     }
 
     public AccountResponse deposit(Long accountId, DepositWithdrawRequest request) {
-        if (request.getAmount() <= 0) {
+        if (request.getAmount() == null || !Double.isFinite(request.getAmount()) || request.getAmount() <= 0) {
             throw new IllegalArgumentException(
                     "Deposit amount must be greater than zero");
         }
@@ -65,7 +69,7 @@ public class AccountService {
     }
 
     public AccountResponse withdraw(Long accountId, DepositWithdrawRequest request) {
-        if (request.getAmount() <= 0) {
+        if (request.getAmount() == null || !Double.isFinite(request.getAmount()) || request.getAmount() <= 0) {
             throw new IllegalArgumentException(
                     "Withdrawal amount must be greater than zero");
         }

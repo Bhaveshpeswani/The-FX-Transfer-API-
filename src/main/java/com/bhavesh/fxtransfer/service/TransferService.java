@@ -11,7 +11,6 @@ import com.bhavesh.fxtransfer.repository.TransactionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -31,15 +30,28 @@ public class TransferService {
     @Transactional
     public TransactionResponse transfer(TransferRequest request) {
 
-        // IDEMPOTENCY CHECK
-        // Same key = same request sent twice = return original, don't process again
-        Optional<Transaction> existing =
-                transactionRepository.findByIdempotencyKey(request.getIdempotencyKey());
+        if (request == null || request.getFromAccountId() == null || request.getToAccountId() == null) {
+            throw new IllegalArgumentException("Both accounts are required");
+        }
+        Double amount = request.getAmount();
+        if (amount == null || !Double.isFinite(amount) || amount <= 0) {
+            throw new IllegalArgumentException("Enter a positive transfer amount");
+        }
+        String key = request.getIdempotencyKey();
+        if (key == null || key.isBlank() || key.length() > 255) {
+            throw new IllegalArgumentException("Supply a request key of up to 255 characters");
+        }
+        var existing = transactionRepository.findByIdempotencyKey(key);
         if (existing.isPresent()) {
-            return mapToResponse(existing.get());
+            var previous = existing.get();
+            if (!amount.equals(previous.getAmount())
+                    || !request.getFromAccountId().equals(previous.getFromAccountId())
+                    || !request.getToAccountId().equals(previous.getToAccountId())) {
+                throw new IllegalArgumentException("This key belongs to a different transfer");
+            }
+            return mapToResponse(previous);
         }
 
-        // Validate both accounts exist
         Account from = accountRepository.findById(request.getFromAccountId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Source account not found with id: " + request.getFromAccountId()));
@@ -48,25 +60,16 @@ public class TransferService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Target account not found with id: " + request.getToAccountId()));
 
-        // Validate amount
-        if (request.getAmount() <= 0) {
-            throw new IllegalArgumentException(
-                    "Transfer amount must be greater than zero");
-        }
-
-        // Validate not transferring to same account
         if (from.getId().equals(to.getId())) {
             throw new IllegalArgumentException(
                     "Cannot transfer to the same account");
         }
 
-        // Get live exchange rate and calculate fee
         Double rate = fxRateService.getRate(from.getCurrency(), to.getCurrency());
         Double fee = fxRateService.calculateFee(request.getAmount());
         Double totalDeducted = request.getAmount() + fee;
         Double convertedAmount = request.getAmount() * rate;
 
-        // Build transaction record — starts as PENDING
         Transaction transaction = new Transaction();
         transaction.setFromAccountId(from.getId());
         transaction.setToAccountId(to.getId());
@@ -79,7 +82,6 @@ public class TransferService {
         transaction.setStatus("PENDING");
         transaction.setFailureReason(null);
 
-        // Check if sender has enough balance
         if (totalDeducted > from.getBalance()) {
             transaction.setStatus("FAILED");
             transaction.setFailureReason(
@@ -90,7 +92,6 @@ public class TransferService {
             throw new InsufficientBalanceException(transaction.getFailureReason());
         }
 
-        // Execute transfer
         from.setBalance(from.getBalance() - totalDeducted);
         to.setBalance(to.getBalance() + convertedAmount);
 
@@ -104,7 +105,6 @@ public class TransferService {
     }
 
     public List<TransactionResponse> getTransactionHistory(Long accountId) {
-        // Verify account exists first
         accountRepository.findById(accountId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Account not found with id: " + accountId));
